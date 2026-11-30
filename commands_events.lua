@@ -384,6 +384,13 @@ commands.add_command("amu-debug-lookups", "Debug module lookup tables", function
   end
 end)
 
+local function scan_window_surface_for_row(player_index, row)
+  local gui_data = amu_gui_players[player_index]
+  local rows = gui_data and gui_data.surface_rows
+  if rows then return rows[row] end
+  return get_scan_window_surface_rows()[row]
+end
+
 -- Event: GUI click
 script.on_event(defines.events.on_gui_click, function(event)
   ensure_storage()
@@ -422,7 +429,7 @@ script.on_event(defines.events.on_gui_click, function(event)
   -- Jump button: inspect changed buildings for this surface
   if name:match(AMU_WINDOW_NAME .. "%-cell%-(%d+)%-jump$") then
     local row = tonumber(name:match(AMU_WINDOW_NAME .. "%-cell%-(%d+)%-jump$"))
-    local surface_name = get_scan_window_surface_rows()[row]
+    local surface_name = scan_window_surface_for_row(event.player_index, row)
     if not surface_name then return end
     if event.button == defines.mouse_button_type.right then
       local queued = amu_enqueue_surface_scan(surface_name, false)
@@ -446,7 +453,7 @@ script.on_event(defines.events.on_gui_click, function(event)
   -- Camera toggle button: enable/disable auto-follow for this surface
   if name:match(AMU_WINDOW_NAME .. "%-cell%-(%d+)%-cam$") then
     local row = tonumber(name:match(AMU_WINDOW_NAME .. "%-cell%-(%d+)%-cam$"))
-    local surface_name = get_scan_window_surface_rows()[row]
+    local surface_name = scan_window_surface_for_row(event.player_index, row)
     if not surface_name then return end
     if event.button == defines.mouse_button_type.right then
       storage.amu_surface_paused[surface_name] = not storage.amu_surface_paused[surface_name]
