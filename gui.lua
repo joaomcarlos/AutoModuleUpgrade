@@ -137,7 +137,7 @@ end
 function amu_build_performance_dump()
   ensure_storage()
   local lines = {}
-  local surfaces = get_scan_surface_names(true, true)
+  local surfaces = get_scan_surface_names()
 
   table.insert(lines, "AutoModuleUpgrade performance dump")
   table.insert(lines, "Generated at tick: " .. tostring(game.tick))

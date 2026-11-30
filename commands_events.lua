@@ -24,7 +24,6 @@ script.on_configuration_changed(function()
   storage.amu_registry_ready = {}
   storage.amu_diagnostics = storage.amu_diagnostics or {}
   pending_replacements = storage.pending_replacements
-  if storage.global_camera_follow == nil then storage.global_camera_follow = nil end
   if storage.LOG_OVERRIDE == nil then storage.LOG_OVERRIDE = false end
   storage.amu_gui_locations = storage.amu_gui_locations or {}
   storage.last_auto_scan_tick = storage.last_auto_scan_tick or 0
@@ -102,7 +101,7 @@ commands.add_command("amu-hover", "Check module upgrades for currently selected 
   if not next(module_tiers) then
     build_module_lookups()
   end
-  local result, info = check_building(entity, {move_camera = false})
+  local result, info = check_building(entity)
   if result == "upgrade" then
     player.print({"amu-message.hover-result", entity.localised_name, info})
   elseif result == "fill" then
@@ -353,7 +352,7 @@ if HOVER_APPLY then
       build_module_lookups()
     end
 
-    local result, info = check_building(entity, {move_camera = false})
+    local result, info = check_building(entity)
     -- if result == "upgrade" then
     --   game.print("[AutoModuleUpgrade] [SELECT] " .. info .. " in " .. entity.name)
     -- elseif result == "none" then
