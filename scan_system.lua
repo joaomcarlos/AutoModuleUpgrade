@@ -142,9 +142,9 @@ end
 -- ============================================================
 
 -- Queue-based processing: per-surface queues, process 1 per tick per surface
-processing_queues = {} -- surface_name -> {queue = {}, batch_upgraded = 0, batch_filled = 0}
+processing_queues = {} -- surface_name -> {queue = {}}
 
--- Building tracker: unit_number -> {entity, pf_history, tick_history, last_diff, modules_plan, removal_plan, info}
+-- Building tracker: unit_number -> {entity, pf_history, tick_history, last_diff}
 -- Tracks buildings with actionable work; after multiple pf reads, sorts by diff for priority queuing
 building_tracker = {}
 
@@ -289,7 +289,7 @@ function amu_get_surface_platform_supply_network(surface, force)
   return make_platform_hub_pool(platform)
 end
 
-local function platform_supply_available(surface, force, expected_planet_name)
+local function platform_supply_available(surface, force)
   local platform = get_surface_platform(surface)
   if not platform then return false end
   return amu_get_surface_platform_supply_network(surface, force) ~= nil
@@ -412,7 +412,7 @@ local function update_rate_candidate(job, entity)
     return
   end
 
-  local result, info, modules_plan, removal_plan, module_upgrade_details = check_building(entity, {dry_run = true, logistic_network = job.logistic_network})
+  local result = check_building(entity, {dry_run = true, logistic_network = job.logistic_network})
   if result == "upgrade" or result == "fill" then
     local entry = building_tracker[un]
     if entry then
@@ -427,20 +427,12 @@ local function update_rate_candidate(job, entity)
         entry.last_diff = entry.pf_history[n] - entry.pf_history[n - 1]
       end
       entry.entity = entity
-      entry.modules_plan = modules_plan
-      entry.removal_plan = removal_plan
-      entry.info = info
-      entry.module_upgrades = module_upgrade_details
     else
       entry = {
         entity = entity,
         pf_history = {pf},
         tick_history = {job.current_tick},
-        last_diff = 0,
-        modules_plan = modules_plan,
-        removal_plan = removal_plan,
-        info = info,
-        module_upgrades = module_upgrade_details
+        last_diff = 0
       }
       building_tracker[un] = entry
     end
@@ -683,7 +675,7 @@ end
 
 local function get_or_create_surface_queue(surface_name)
   if not processing_queues[surface_name] then
-    processing_queues[surface_name] = {queue = {}, batch_upgraded = 0, batch_filled = 0}
+    processing_queues[surface_name] = {queue = {}}
   end
   return processing_queues[surface_name]
 end
@@ -732,8 +724,6 @@ end
 local function create_scan_job(surface_name, context)
   local sq = get_or_create_surface_queue(surface_name)
   sq.queue = {}
-  sq.batch_upgraded = 0
-  sq.batch_filled = 0
 
   local reservations = {}
   seed_pending_replacement_reservations(surface_name, reservations)
@@ -1134,10 +1124,6 @@ local function step_scan_scheduler()
   end
 end
 
-local function refill_queue(surface_name)
-  enqueue_scan(surface_name)
-end
-
 -- Apply a pre-computed plan directly (no re-evaluation)
 local function apply_building_plan(entity, modules_plan, removal_plan, info, equipment_plan)
   ensure_storage()
@@ -1242,7 +1228,7 @@ local function process_pending_replacement(index)
         pf_ok = pcall(function() e.products_finished = task.saved_pf end)
       end
       local needs_followup_supply = (task.modules_plan and next(task.modules_plan)) or (task.removal_plan and next(task.removal_plan))
-      if task.platform_supply_required and needs_followup_supply and not platform_supply_available(e.surface, e.force, task.supply_planet_name) then
+      if task.platform_supply_required and needs_followup_supply and not platform_supply_available(e.surface, e.force) then
         goto skip_entity
       end
 
@@ -1334,12 +1320,11 @@ function on_tick_handler()
             end
           end
         end
-        if entry.platform_supply_required and not platform_supply_available(entity.surface, entity.force, entry.supply_planet_name) then
+        if entry.platform_supply_required and not platform_supply_available(entity.surface, entity.force) then
           goto skip_apply
         end
         local applied = apply_building_plan(entity, entry.modules_plan, entry.removal_plan, entry.info, entry.equipment_plan)
         if not applied then goto skip_apply end
-        sq.batch_upgraded = sq.batch_upgraded + 1
         if entry.module_upgrades then
           if not storage.surface_module_upgrades[surface_name] then storage.surface_module_upgrades[surface_name] = {} end
           for _, upg in ipairs(entry.module_upgrades) do
@@ -1361,12 +1346,6 @@ function on_tick_handler()
         end
         ::skip_apply::
       end
-    end
-
-    -- Reset counters when queue is exhausted
-    if #sq.queue == 0 then
-      sq.batch_upgraded = 0
-      sq.batch_filled = 0
     end
   end
 

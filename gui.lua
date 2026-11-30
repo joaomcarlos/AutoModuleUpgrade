@@ -137,7 +137,7 @@ end
 function amu_build_performance_dump()
   ensure_storage()
   local lines = {}
-  local surfaces = get_scan_surface_names(true, true)
+  local surfaces = get_scan_surface_names()
 
   table.insert(lines, "AutoModuleUpgrade performance dump")
   table.insert(lines, "Generated at tick: " .. tostring(game.tick))
@@ -711,6 +711,7 @@ function update_scan_window(player)
     signature_parts[i] = entry.surface_name
   end
   local row_signature = table.concat(signature_parts, "\n")
+  gui_data.surface_rows = signature_parts
   if gui_data.row_signature ~= row_signature then
     rebuild_scan_rows(rows_flow, row_entries)
     gui_data.row_signature = row_signature

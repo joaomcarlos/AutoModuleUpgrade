@@ -24,7 +24,6 @@ script.on_configuration_changed(function()
   storage.amu_registry_ready = {}
   storage.amu_diagnostics = storage.amu_diagnostics or {}
   pending_replacements = storage.pending_replacements
-  if storage.global_camera_follow == nil then storage.global_camera_follow = nil end
   if storage.LOG_OVERRIDE == nil then storage.LOG_OVERRIDE = false end
   storage.amu_gui_locations = storage.amu_gui_locations or {}
   storage.last_auto_scan_tick = storage.last_auto_scan_tick or 0
@@ -102,7 +101,7 @@ commands.add_command("amu-hover", "Check module upgrades for currently selected 
   if not next(module_tiers) then
     build_module_lookups()
   end
-  local result, info = check_building(entity, {move_camera = false})
+  local result, info = check_building(entity)
   if result == "upgrade" then
     player.print({"amu-message.hover-result", entity.localised_name, info})
   elseif result == "fill" then
@@ -353,7 +352,7 @@ if HOVER_APPLY then
       build_module_lookups()
     end
 
-    local result, info = check_building(entity, {move_camera = false})
+    local result, info = check_building(entity)
     -- if result == "upgrade" then
     --   game.print("[AutoModuleUpgrade] [SELECT] " .. info .. " in " .. entity.name)
     -- elseif result == "none" then
@@ -384,6 +383,13 @@ commands.add_command("amu-debug-lookups", "Debug module lookup tables", function
     game.print("[AutoModuleUpgrade] [DEBUG] productivity-module-3 NOT FOUND in prototypes.item")
   end
 end)
+
+local function scan_window_surface_for_row(player_index, row)
+  local gui_data = amu_gui_players[player_index]
+  local rows = gui_data and gui_data.surface_rows
+  if rows then return rows[row] end
+  return get_scan_window_surface_rows()[row]
+end
 
 -- Event: GUI click
 script.on_event(defines.events.on_gui_click, function(event)
@@ -423,7 +429,7 @@ script.on_event(defines.events.on_gui_click, function(event)
   -- Jump button: inspect changed buildings for this surface
   if name:match(AMU_WINDOW_NAME .. "%-cell%-(%d+)%-jump$") then
     local row = tonumber(name:match(AMU_WINDOW_NAME .. "%-cell%-(%d+)%-jump$"))
-    local surface_name = get_scan_window_surface_rows()[row]
+    local surface_name = scan_window_surface_for_row(event.player_index, row)
     if not surface_name then return end
     if event.button == defines.mouse_button_type.right then
       local queued = amu_enqueue_surface_scan(surface_name, false)
@@ -447,7 +453,7 @@ script.on_event(defines.events.on_gui_click, function(event)
   -- Camera toggle button: enable/disable auto-follow for this surface
   if name:match(AMU_WINDOW_NAME .. "%-cell%-(%d+)%-cam$") then
     local row = tonumber(name:match(AMU_WINDOW_NAME .. "%-cell%-(%d+)%-cam$"))
-    local surface_name = get_scan_window_surface_rows()[row]
+    local surface_name = scan_window_surface_for_row(event.player_index, row)
     if not surface_name then return end
     if event.button == defines.mouse_button_type.right then
       storage.amu_surface_paused[surface_name] = not storage.amu_surface_paused[surface_name]
