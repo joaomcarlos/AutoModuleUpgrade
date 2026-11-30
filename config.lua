@@ -4,7 +4,6 @@
 
 DEBUG = false
 LOG_TICKS = false -- If true, print [TICK] and [SKIP] queue logs
-MOVE_CAMERA_AFTER_UPGRADE = false -- Center camera on building after applying module upgrades
 HOVER_APPLY = false -- If true, auto-apply module upgrades on crosshair select (on_selected_entity_changed)
 
 USE_RATE_PRIORITY = true -- If true, use tracker-based queuing; if false, direct queue from scan
