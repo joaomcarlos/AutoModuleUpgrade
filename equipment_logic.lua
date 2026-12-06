@@ -105,7 +105,7 @@ end
 
 -- Best upgrade for one equipment entry: highest family tier available in the
 -- network (never downgrading quality), else same equipment at higher quality.
-local function find_equipment_upgrade(eq, grid, network, reservations)
+local function find_equipment_upgrade(eq, grid, network, reservations, item_cache)
   local family_name = equipment_family_of[eq.name]
   local fam = family_name and equipment_families[family_name]
   if not fam then return nil end
@@ -123,7 +123,7 @@ local function find_equipment_upgrade(eq, grid, network, reservations)
       for qidx = #quality_order, 1, -1 do
         local qname = quality_order[qidx]
         if (tier_upgrade and qidx >= cur_qidx) or (not tier_upgrade and qidx > cur_qidx) then
-          if network_has_items(network, cand.item_name, qname, 1, reservations)
+          if network_has_items(network, cand.item_name, qname, 1, reservations, item_cache)
             and candidate_fits(grid, occupied, cand.shape, eq.position) then
             return cand, qname
           end
@@ -137,7 +137,7 @@ end
 -- Evaluate a grid for equipment upgrades. Returns a plan array plus a short
 -- info string, or nil when nothing can be upgraded. Plan entries are plain
 -- data: {position={x,y}, old_name, old_quality, new_name, new_quality, new_item}
-function amu_evaluate_equipment_grid(grid, network, reservations)
+function amu_evaluate_equipment_grid(grid, network, reservations, item_cache)
   if not grid or not grid.valid or not network then return nil end
   local plan = {}
   local counts = {}
@@ -145,7 +145,7 @@ function amu_evaluate_equipment_grid(grid, network, reservations)
     if eq.valid and eq.position and not equipment_is_ghost(eq) then
       local removed_ok, removed = pcall(function() return eq.to_be_removed end)
       if not (removed_ok and removed) and equipment_item_names[eq.name] then
-        local cand, qname = find_equipment_upgrade(eq, grid, network, reservations)
+        local cand, qname = find_equipment_upgrade(eq, grid, network, reservations, item_cache)
         if cand then
           table.insert(plan, {
             position = {x = eq.position.x, y = eq.position.y},

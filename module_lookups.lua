@@ -110,10 +110,26 @@ function build_module_lookups()
 end
 
 -- Helpers for tracking network reservations during a scan
-function network_has_items(logistic_network, name, quality, count, reservations)
+-- `item_cache` is an optional per-evaluation memo table (name:quality -> count).
+-- A dry-run building evaluation never mutates the logistic network, so the raw
+-- item count is stable for the whole evaluation; memoizing avoids re-querying
+-- the same item for every module slot and candidate tier.
+function network_has_items(logistic_network, name, quality, count, reservations, item_cache)
   if not logistic_network then return false end
   if not prototypes.item[name] then return false end
-  local available = logistic_network.get_item_count({name = name, quality = quality})
+  local available
+  if item_cache then
+    local key = name .. ":" .. quality
+    local cached = item_cache[key]
+    if cached ~= nil then
+      available = cached
+    else
+      available = logistic_network.get_item_count({name = name, quality = quality})
+      item_cache[key] = available
+    end
+  else
+    available = logistic_network.get_item_count({name = name, quality = quality})
+  end
   if available < count then return false end
   if not reservations then return true end
   local key = name .. ":" .. quality
@@ -136,7 +152,7 @@ function reserve_module_plan_items(reservations, modules_plan)
   end
 end
 
-local function find_scored_module_upgrade(module_name, module_quality, category, logistic_network, reservations)
+local function find_scored_module_upgrade(module_name, module_quality, category, logistic_network, reservations, item_cache)
   local proto = prototypes.item[module_name]
   if not proto then return nil, nil end
 
@@ -147,7 +163,7 @@ local function find_scored_module_upgrade(module_name, module_quality, category,
     if cand.score <= current_score + AMU_PRODUCTIVITY_EPSILON then
       return nil, nil
     end
-    if network_has_items(logistic_network, cand.name, cand.quality, 1, reservations) then
+    if network_has_items(logistic_network, cand.name, cand.quality, 1, reservations, item_cache) then
       return cand.name, cand.quality
     end
   end
@@ -157,7 +173,7 @@ end
 
 -- Get the next upgrade candidate for a module
 -- Returns: upgrade_name, upgrade_quality or nil, nil
-function find_upgrade(module_name, module_quality, logistic_network, reservations)
+function find_upgrade(module_name, module_quality, logistic_network, reservations, item_cache)
   if not module_name or not module_quality then return nil, nil end
 
   local category = module_categories[module_name]
@@ -167,17 +183,17 @@ function find_upgrade(module_name, module_quality, logistic_network, reservation
     return nil, nil
   end
 
-  return find_scored_module_upgrade(module_name, module_quality, category, logistic_network, reservations)
+  return find_scored_module_upgrade(module_name, module_quality, category, logistic_network, reservations, item_cache)
 end
 
 -- Find best available module of a given category for empty slots
 -- Candidates are ranked by their exact quality-aware objective effect.
 -- needed_count: how many items are required (defaults to 1)
-function find_best_available(category, logistic_network, reservations, needed_count, entity, recipe_proto)
+function find_best_available(category, logistic_network, reservations, needed_count, entity, recipe_proto, item_cache)
   needed_count = needed_count or 1
   for _, cand in ipairs(module_candidates[category] or {}) do
     local allowed = not entity or not amu_module_allowed or amu_module_allowed(entity, recipe_proto, cand.name)
-    if allowed and network_has_items(logistic_network, cand.name, cand.quality, needed_count, reservations) then
+    if allowed and network_has_items(logistic_network, cand.name, cand.quality, needed_count, reservations, item_cache) then
       return {name = cand.name, quality = cand.quality}
     end
   end

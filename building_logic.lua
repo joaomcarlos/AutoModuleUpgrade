@@ -77,6 +77,7 @@ function check_building(entity, context)
   if not logistic_network then return "none", "no logistic network" end
 
   local reservations = context and context.reservations or nil
+  local item_cache = {}
 
   local ok_inv, module_inv = pcall(function() return entity.get_module_inventory() end)
   if not ok_inv then module_inv = nil end
@@ -140,7 +141,7 @@ function check_building(entity, context)
         local effects = amu_get_module_effects(slot_info.name, slot_info.quality)
         local slot_productivity = effects and effects.productivity or 0
         if amu_productivity_slot_is_redundant(baseline, remaining_productivity, slot_productivity, cap) then
-          local speed = find_best_available("speed", logistic_network, reservations, 1, entity, recipe_proto)
+          local speed = find_best_available("speed", logistic_network, reservations, 1, entity, recipe_proto, item_cache)
           if speed then
             handled_slots[slot_info.slot] = true
             local stack_0based = slot_info.slot - 1
@@ -172,7 +173,7 @@ function check_building(entity, context)
   for _, slot_info in ipairs(filled_slots) do
     local new_name, new_quality = nil, nil
     if not handled_slots[slot_info.slot] then
-      new_name, new_quality = find_upgrade(slot_info.name, slot_info.quality, logistic_network, reservations)
+      new_name, new_quality = find_upgrade(slot_info.name, slot_info.quality, logistic_network, reservations, item_cache)
     end
     if new_name and new_quality and amu_module_allowed(entity, recipe_proto, new_name) then
       local stack_0based = slot_info.slot - 1
@@ -211,7 +212,7 @@ function check_building(entity, context)
       if optimise_productivity and objective == "productivity" and cap and projected_productivity >= cap - AMU_PRODUCTIVITY_EPSILON then
         target_category = "speed"
       end
-      local best = find_best_available(target_category, logistic_network, reservations, 1, entity, recipe_proto)
+      local best = find_best_available(target_category, logistic_network, reservations, 1, entity, recipe_proto, item_cache)
       if best then
         table.insert(modules_plan, {
           id = {name = best.name, quality = best.quality},
@@ -242,7 +243,7 @@ function check_building(entity, context)
     if ok_grid then entity_grid = grid end
   end
   if entity_grid and type(logistic_network) ~= "table" then
-    equipment_plan, equipment_info = amu_evaluate_equipment_grid(entity_grid, logistic_network, reservations)
+    equipment_plan, equipment_info = amu_evaluate_equipment_grid(entity_grid, logistic_network, reservations, item_cache)
     if equipment_plan then did_anything = true end
   end
   if not did_anything then
@@ -252,7 +253,7 @@ function check_building(entity, context)
     if entity_grid then return "none", "no upgrade or fill available", nil, nil, nil end
     local target_quality = get_next_building_quality(entity)
     local upgrade_item_name = amu_get_entity_upgrade_item_name(entity)
-    if target_quality and upgrade_item_name and network_has_items(logistic_network, upgrade_item_name, target_quality, 1, reservations) then
+    if target_quality and upgrade_item_name and network_has_items(logistic_network, upgrade_item_name, target_quality, 1, reservations, item_cache) then
       local info_str = "quality -> " .. target_quality
       if not (context and context.dry_run) then
         if try_defer_quality_upgrade(entity, entity.surface.name, modules_plan, removal_plan, info_str, reservations, nil, logistic_network) then
