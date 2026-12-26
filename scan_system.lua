@@ -1147,26 +1147,19 @@ local function step_planet_scan_scheduler()
   step_scan_job(active_scan_job)
 end
 
+local prefer_planet_scan_step = true
+
 local function step_scan_scheduler()
   local planet_pending = has_pending_planet_scan_work()
   local platform_pending = has_pending_platform_scan_work()
 
-  if platform_pending and not active_platform_scan_job then
-    step_platform_scan_scheduler()
-    return
-  end
-
-  if planet_pending and not active_scan_job and not platform_pending then
-    step_planet_scan_scheduler()
-    return
-  end
-
   if planet_pending and platform_pending then
-    if math.floor(game.tick / 6) % 2 == 0 then
+    if prefer_planet_scan_step then
       step_planet_scan_scheduler()
     else
       step_platform_scan_scheduler()
     end
+    prefer_planet_scan_step = not prefer_planet_scan_step
     return
   end
 
