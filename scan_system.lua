@@ -894,6 +894,23 @@ local function complete_scan_collection(job)
   end
 end
 
+local function remove_registry_record(registry, index)
+  local entries = registry.entries
+  local removed = entries[index]
+  local last_index = #entries
+  local last = entries[last_index]
+
+  entries[last_index] = nil
+  if index ~= last_index then
+    entries[index] = last
+    if last and last.key and last.entity ~= false then registry.index_by_key[last.key] = index end
+  end
+  if removed and removed.key and registry.index_by_key[removed.key] == index then
+    registry.index_by_key[removed.key] = nil
+  end
+  return removed
+end
+
 local function step_registry_collect(job, max_entities)
   local registry = job.registry
   if not registry then
@@ -911,12 +928,15 @@ local function step_registry_collect(job, max_entities)
     local entity = record and record.entity
     if entity and entity.valid then
       collect_candidate(job, entity)
-    elseif record and record.entity then
-      record.entity = false
-      if registry.index_by_key[record.key] == index then
-        registry.index_by_key[record.key] = nil
+    elseif record then
+      local was_counted = entity ~= false and registry.index_by_key[record.key] == index
+      remove_registry_record(registry, index)
+      if was_counted then
         registry.count = math.max(0, registry.count - 1)
       end
+      -- The last entry moved into this slot; scan it before advancing.
+      job.registry_index = index
+      job.registry_limit = job.registry_limit - 1
       local unit_number = tonumber(record.key)
       if unit_number then building_tracker[unit_number] = nil end
     end
