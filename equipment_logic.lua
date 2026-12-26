@@ -113,7 +113,9 @@ local function find_equipment_upgrade(eq, grid, network, reservations, item_cach
   local cur_tier = equipment_tiers[eq.name] or 1
   local cur_quality = eq.quality and eq.quality.name or "normal"
   local cur_qidx = quality_index[cur_quality] or 1
-  local occupied = build_occupied_map(grid, eq)
+  -- Built on the first candidate the network can supply: the map reads every
+  -- other piece in the grid, and most evaluations find nothing to upgrade.
+  local occupied
 
   for i = #fam, 1, -1 do
     local cand = fam[i]
@@ -123,9 +125,11 @@ local function find_equipment_upgrade(eq, grid, network, reservations, item_cach
       for qidx = #quality_order, 1, -1 do
         local qname = quality_order[qidx]
         if (tier_upgrade and qidx >= cur_qidx) or (not tier_upgrade and qidx > cur_qidx) then
-          if network_has_items(network, cand.item_name, qname, 1, reservations, item_cache)
-            and candidate_fits(grid, occupied, cand.shape, eq.position) then
-            return cand, qname
+          if network_has_items(network, cand.item_name, qname, 1, reservations, item_cache) then
+            occupied = occupied or build_occupied_map(grid, eq)
+            if candidate_fits(grid, occupied, cand.shape, eq.position) then
+              return cand, qname
+            end
           end
         end
       end
