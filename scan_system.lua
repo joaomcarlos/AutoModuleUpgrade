@@ -142,9 +142,9 @@ end
 -- ============================================================
 
 -- Queue-based processing: per-surface queues, process 1 per tick per surface
-processing_queues = {} -- surface_name -> {queue = {}, batch_upgraded = 0, batch_filled = 0}
+processing_queues = {} -- surface_name -> {queue = {}}
 
--- Building tracker: unit_number -> {entity, pf_history, tick_history, last_diff, modules_plan, removal_plan, info}
+-- Building tracker: unit_number -> {entity, pf_history, tick_history, last_diff}
 -- Tracks buildings with actionable work; after multiple pf reads, sorts by diff for priority queuing
 building_tracker = {}
 
@@ -289,7 +289,7 @@ function amu_get_surface_platform_supply_network(surface, force)
   return make_platform_hub_pool(platform)
 end
 
-local function platform_supply_available(surface, force, expected_planet_name)
+local function platform_supply_available(surface, force)
   local platform = get_surface_platform(surface)
   if not platform then return false end
   return amu_get_surface_platform_supply_network(surface, force) ~= nil
@@ -412,7 +412,7 @@ local function update_rate_candidate(job, entity)
     return
   end
 
-  local result, info, modules_plan, removal_plan, module_upgrade_details = check_building(entity, {dry_run = true, logistic_network = job.logistic_network})
+  local result = check_building(entity, {dry_run = true, logistic_network = job.logistic_network})
   if result == "upgrade" or result == "fill" then
     local entry = building_tracker[un]
     if entry then
@@ -427,20 +427,12 @@ local function update_rate_candidate(job, entity)
         entry.last_diff = entry.pf_history[n] - entry.pf_history[n - 1]
       end
       entry.entity = entity
-      entry.modules_plan = modules_plan
-      entry.removal_plan = removal_plan
-      entry.info = info
-      entry.module_upgrades = module_upgrade_details
     else
       entry = {
         entity = entity,
         pf_history = {pf},
         tick_history = {job.current_tick},
-        last_diff = 0,
-        modules_plan = modules_plan,
-        removal_plan = removal_plan,
-        info = info,
-        module_upgrades = module_upgrade_details
+        last_diff = 0
       }
       building_tracker[un] = entry
     end
@@ -683,7 +675,7 @@ end
 
 local function get_or_create_surface_queue(surface_name)
   if not processing_queues[surface_name] then
-    processing_queues[surface_name] = {queue = {}, batch_upgraded = 0, batch_filled = 0}
+    processing_queues[surface_name] = {queue = {}}
   end
   return processing_queues[surface_name]
 end
@@ -695,6 +687,33 @@ local function seed_pending_replacement_reservations(surface_name, reservations)
       reserve_module_plan_items(reservations, task.modules_plan)
     end
   end
+end
+
+local function reserve_equipment_plan_items(reservations, equipment_plan)
+  if not reservations or not equipment_plan then return end
+  for _, plan in ipairs(equipment_plan) do
+    if plan.new_item then
+      reserve_items(reservations, plan.new_item, plan.new_quality or "normal", 1)
+    end
+  end
+end
+
+local function seed_processing_queue_reservations(sq, reservations)
+  for _, entry in ipairs(sq.queue or {}) do
+    reserve_module_plan_items(reservations, entry.modules_plan)
+    reserve_equipment_plan_items(reservations, entry.equipment_plan)
+  end
+end
+
+local function get_processing_queue_entity_keys(sq)
+  local keys = {}
+  for _, entry in ipairs(sq.queue or {}) do
+    if entry.entity and entry.entity.valid then
+      local key = amu_entity_key(entry.entity)
+      if key then keys[key] = true end
+    end
+  end
+  return keys
 end
 
 local function get_scan_context(surface_name)
@@ -731,12 +750,10 @@ end
 
 local function create_scan_job(surface_name, context)
   local sq = get_or_create_surface_queue(surface_name)
-  sq.queue = {}
-  sq.batch_upgraded = 0
-  sq.batch_filled = 0
 
   local reservations = {}
   seed_pending_replacement_reservations(surface_name, reservations)
+  seed_processing_queue_reservations(sq, reservations)
 
   local registry_only = storage.amu_registry_ready[surface_name] == true
   local registry = registry_only and amu_get_candidate_registry(surface_name, false) or nil
@@ -776,7 +793,9 @@ local function create_scan_job(surface_name, context)
     skipped_no_work = 0,
     skipped_excluded = 0,
     sq = sq,
-    registry_only = registry_only
+    registry_only = registry_only,
+    initial_queue_size = #sq.queue,
+    queued_entity_keys = get_processing_queue_entity_keys(sq)
   }
 
   scan_status[surface_name] = {
@@ -875,6 +894,23 @@ local function complete_scan_collection(job)
   end
 end
 
+local function remove_registry_record(registry, index)
+  local entries = registry.entries
+  local removed = entries[index]
+  local last_index = #entries
+  local last = entries[last_index]
+
+  entries[last_index] = nil
+  if index ~= last_index then
+    entries[index] = last
+    if last and last.key and last.entity ~= false then registry.index_by_key[last.key] = index end
+  end
+  if removed and removed.key and registry.index_by_key[removed.key] == index then
+    registry.index_by_key[removed.key] = nil
+  end
+  return removed
+end
+
 local function step_registry_collect(job, max_entities)
   local registry = job.registry
   if not registry then
@@ -892,12 +928,15 @@ local function step_registry_collect(job, max_entities)
     local entity = record and record.entity
     if entity and entity.valid then
       collect_candidate(job, entity)
-    elseif record and record.entity then
-      record.entity = false
-      if registry.index_by_key[record.key] == index then
-        registry.index_by_key[record.key] = nil
+    elseif record then
+      local was_counted = entity ~= false and registry.index_by_key[record.key] == index
+      remove_registry_record(registry, index)
+      if was_counted then
         registry.count = math.max(0, registry.count - 1)
       end
+      -- The last entry moved into this slot; scan it before advancing.
+      job.registry_index = index
+      job.registry_limit = job.registry_limit - 1
       local unit_number = tonumber(record.key)
       if unit_number then building_tracker[unit_number] = nil end
     end
@@ -963,6 +1002,8 @@ end
 
 local function queue_entity_from_scan(job, entity)
   if storage.amu_surface_paused[job.surface_name] or amu_entity_is_excluded(entity) then return end
+  local entity_key = amu_entity_key(entity)
+  if entity_key and job.queued_entity_keys[entity_key] then return end
   if entity.item_request_proxy and entity.item_request_proxy.valid then
     job.skipped_proxy = job.skipped_proxy + 1
     return
@@ -977,6 +1018,7 @@ local function queue_entity_from_scan(job, entity)
     -- would lose its equipment grid contents.
     if not entity_has_grid(entity)
       and try_defer_quality_upgrade(entity, job.surface_name, modules_plan, removal_plan, info, job.reservations, true, job.logistic_network, job.supply_planet_name) then
+      if entity_key then job.queued_entity_keys[entity_key] = true end
       job.queued = job.queued + 1
       return
     end
@@ -990,6 +1032,7 @@ local function queue_entity_from_scan(job, entity)
       platform_supply_required = job.is_space_platform,
       supply_planet_name = job.supply_planet_name
     })
+    if entity_key then job.queued_entity_keys[entity_key] = true end
     job.queued = job.queued + 1
   else
     job.skipped_no_work = job.skipped_no_work + 1
@@ -1002,7 +1045,7 @@ local function step_absolute_or_direct_scan(job)
   local max_queue = amu_queue_size_per_surface()
 
   while processed < max_entities and job.index <= #job.all_entities do
-    if job.queued >= max_queue then
+    if job.initial_queue_size + job.queued >= max_queue then
       finish_scan_job(job)
       return
     end
@@ -1029,7 +1072,7 @@ local function step_rate_scan(job)
     local max_entities = amu_scan_entities_per_step()
     local max_queue = amu_queue_size_per_surface()
     while processed < max_entities and #job.tracked_heap > 0 do
-      if job.queued >= max_queue then
+      if job.initial_queue_size + job.queued >= max_queue then
         finish_scan_job(job)
         return
       end
@@ -1104,26 +1147,19 @@ local function step_planet_scan_scheduler()
   step_scan_job(active_scan_job)
 end
 
+local prefer_planet_scan_step = true
+
 local function step_scan_scheduler()
   local planet_pending = has_pending_planet_scan_work()
   local platform_pending = has_pending_platform_scan_work()
 
-  if platform_pending and not active_platform_scan_job then
-    step_platform_scan_scheduler()
-    return
-  end
-
-  if planet_pending and not active_scan_job and not platform_pending then
-    step_planet_scan_scheduler()
-    return
-  end
-
   if planet_pending and platform_pending then
-    if math.floor(game.tick / 6) % 2 == 0 then
+    if prefer_planet_scan_step then
       step_planet_scan_scheduler()
     else
       step_platform_scan_scheduler()
     end
+    prefer_planet_scan_step = not prefer_planet_scan_step
     return
   end
 
@@ -1132,10 +1168,6 @@ local function step_scan_scheduler()
   elseif platform_pending then
     step_platform_scan_scheduler()
   end
-end
-
-local function refill_queue(surface_name)
-  enqueue_scan(surface_name)
 end
 
 -- Apply a pre-computed plan directly (no re-evaluation)
@@ -1231,6 +1263,10 @@ local function process_pending_replacement(index)
   local entities = surface.find_entities_filtered{area = area, name = task.entity_name}
   for _, e in ipairs(entities) do
     if e.valid and e.quality and e.quality.name == task.target_quality then
+      local same_position = math.abs(e.position.x - task.position.x) < 0.01
+        and math.abs(e.position.y - task.position.y) < 0.01
+      local same_force = not task.force_name or (e.force and e.force.name == task.force_name)
+      if not same_position or not same_force then goto skip_entity end
       -- Verify this is the new entity, not the original waiting for upgrade.
       if task.original_unit_number then
         local same_ok, same_entity = pcall(function() return e.unit_number == task.original_unit_number end)
@@ -1242,7 +1278,7 @@ local function process_pending_replacement(index)
         pf_ok = pcall(function() e.products_finished = task.saved_pf end)
       end
       local needs_followup_supply = (task.modules_plan and next(task.modules_plan)) or (task.removal_plan and next(task.removal_plan))
-      if task.platform_supply_required and needs_followup_supply and not platform_supply_available(e.surface, e.force, task.supply_planet_name) then
+      if task.platform_supply_required and needs_followup_supply and not platform_supply_available(e.surface, e.force) then
         goto skip_entity
       end
 
@@ -1334,12 +1370,11 @@ function on_tick_handler()
             end
           end
         end
-        if entry.platform_supply_required and not platform_supply_available(entity.surface, entity.force, entry.supply_planet_name) then
+        if entry.platform_supply_required and not platform_supply_available(entity.surface, entity.force) then
           goto skip_apply
         end
         local applied = apply_building_plan(entity, entry.modules_plan, entry.removal_plan, entry.info, entry.equipment_plan)
         if not applied then goto skip_apply end
-        sq.batch_upgraded = sq.batch_upgraded + 1
         if entry.module_upgrades then
           if not storage.surface_module_upgrades[surface_name] then storage.surface_module_upgrades[surface_name] = {} end
           for _, upg in ipairs(entry.module_upgrades) do
@@ -1361,12 +1396,6 @@ function on_tick_handler()
         end
         ::skip_apply::
       end
-    end
-
-    -- Reset counters when queue is exhausted
-    if #sq.queue == 0 then
-      sq.batch_upgraded = 0
-      sq.batch_filled = 0
     end
   end
 

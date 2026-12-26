@@ -371,6 +371,7 @@ function try_defer_quality_upgrade(entity, surface_name, modules_plan, removal_p
       tick_queued = game.tick,
       next_check_tick = game.tick + DEFERRED_REPLACEMENT_CHECK_INTERVAL,
       original_unit_number = entity.unit_number,
+      force_name = entity.force and entity.force.name or nil,
       platform_supply_required = platform_supply_required,
       supply_planet_name = supply_planet_name
     })

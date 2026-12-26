@@ -3,7 +3,7 @@
 Auto Module Upgrade manages machine modules and entity quality through construction requests. It discovers surfaces, qualities, module tiers, recipes, and modded entities at runtime.
 
 Developer-facing research for the productivity-cap optimizer is documented in
-[PRODUCTIVITY_OPTIMIZATION_RESEARCH.md](/C:/Users/silent/AppData/Roaming/Factorio/mods/AutoModuleUpgrade_1.0.0/PRODUCTIVITY_OPTIMIZATION_RESEARCH.md).
+[PRODUCTIVITY_OPTIMIZATION_RESEARCH.md](PRODUCTIVITY_OPTIMIZATION_RESEARCH.md).
 
 ## Objective detection
 
