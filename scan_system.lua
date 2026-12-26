@@ -689,6 +689,33 @@ local function seed_pending_replacement_reservations(surface_name, reservations)
   end
 end
 
+local function reserve_equipment_plan_items(reservations, equipment_plan)
+  if not reservations or not equipment_plan then return end
+  for _, plan in ipairs(equipment_plan) do
+    if plan.new_item then
+      reserve_items(reservations, plan.new_item, plan.new_quality or "normal", 1)
+    end
+  end
+end
+
+local function seed_processing_queue_reservations(sq, reservations)
+  for _, entry in ipairs(sq.queue or {}) do
+    reserve_module_plan_items(reservations, entry.modules_plan)
+    reserve_equipment_plan_items(reservations, entry.equipment_plan)
+  end
+end
+
+local function get_processing_queue_entity_keys(sq)
+  local keys = {}
+  for _, entry in ipairs(sq.queue or {}) do
+    if entry.entity and entry.entity.valid then
+      local key = amu_entity_key(entry.entity)
+      if key then keys[key] = true end
+    end
+  end
+  return keys
+end
+
 local function get_scan_context(surface_name)
   local surface = game.surfaces[surface_name]
   if not surface or not surface.valid then return nil end
@@ -723,10 +750,10 @@ end
 
 local function create_scan_job(surface_name, context)
   local sq = get_or_create_surface_queue(surface_name)
-  sq.queue = {}
 
   local reservations = {}
   seed_pending_replacement_reservations(surface_name, reservations)
+  seed_processing_queue_reservations(sq, reservations)
 
   local registry_only = storage.amu_registry_ready[surface_name] == true
   local registry = registry_only and amu_get_candidate_registry(surface_name, false) or nil
@@ -766,7 +793,9 @@ local function create_scan_job(surface_name, context)
     skipped_no_work = 0,
     skipped_excluded = 0,
     sq = sq,
-    registry_only = registry_only
+    registry_only = registry_only,
+    initial_queue_size = #sq.queue,
+    queued_entity_keys = get_processing_queue_entity_keys(sq)
   }
 
   scan_status[surface_name] = {
@@ -953,6 +982,8 @@ end
 
 local function queue_entity_from_scan(job, entity)
   if storage.amu_surface_paused[job.surface_name] or amu_entity_is_excluded(entity) then return end
+  local entity_key = amu_entity_key(entity)
+  if entity_key and job.queued_entity_keys[entity_key] then return end
   if entity.item_request_proxy and entity.item_request_proxy.valid then
     job.skipped_proxy = job.skipped_proxy + 1
     return
@@ -967,6 +998,7 @@ local function queue_entity_from_scan(job, entity)
     -- would lose its equipment grid contents.
     if not entity_has_grid(entity)
       and try_defer_quality_upgrade(entity, job.surface_name, modules_plan, removal_plan, info, job.reservations, true, job.logistic_network, job.supply_planet_name) then
+      if entity_key then job.queued_entity_keys[entity_key] = true end
       job.queued = job.queued + 1
       return
     end
@@ -980,6 +1012,7 @@ local function queue_entity_from_scan(job, entity)
       platform_supply_required = job.is_space_platform,
       supply_planet_name = job.supply_planet_name
     })
+    if entity_key then job.queued_entity_keys[entity_key] = true end
     job.queued = job.queued + 1
   else
     job.skipped_no_work = job.skipped_no_work + 1
@@ -992,7 +1025,7 @@ local function step_absolute_or_direct_scan(job)
   local max_queue = amu_queue_size_per_surface()
 
   while processed < max_entities and job.index <= #job.all_entities do
-    if job.queued >= max_queue then
+    if job.initial_queue_size + job.queued >= max_queue then
       finish_scan_job(job)
       return
     end
@@ -1019,7 +1052,7 @@ local function step_rate_scan(job)
     local max_entities = amu_scan_entities_per_step()
     local max_queue = amu_queue_size_per_surface()
     while processed < max_entities and #job.tracked_heap > 0 do
-      if job.queued >= max_queue then
+      if job.initial_queue_size + job.queued >= max_queue then
         finish_scan_job(job)
         return
       end
