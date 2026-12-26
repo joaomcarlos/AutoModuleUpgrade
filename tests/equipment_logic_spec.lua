@@ -155,4 +155,45 @@ check("falls back to a quality upgrade and never plans more than the stock", fun
   same(reservations["shield-mk2-equipment:normal"], nil, "nothing reserved for the rejected tier")
 end)
 
+-- Runs the once-a-second armor sweep for one player wearing `grid` and returns
+-- the plan it hands to the apply step (nil when nothing was planned).
+local function armor_sweep(grid, network)
+  local planned
+  local real_apply = amu_apply_equipment_plan
+  amu_apply_equipment_plan = function(_, _, plan) planned = plan; return 0, {} end
+  amu_scan_equipment_enabled = function() return true end
+  defines = {inventory = {character_armor = 1}}
+  local character = {
+    valid = true, position = {x = 0, y = 0}, force = {},
+    get_inventory = function() return {{valid_for_read = true, grid = grid}} end,
+    surface = {name = "nauvis", find_logistic_network_by_position = function() return network end},
+  }
+  game = {connected_players = {{name = "player", force = character.force, character = character}}}
+  amu_process_player_equipment()
+  amu_apply_equipment_plan = real_apply
+  return planned
+end
+
+check("armor sweep asks the network once per item and quality", function()
+  local network = network_of({})
+  local grid = grid_of(4, 4, {
+    piece("battery-equipment", 0, 0),
+    piece("battery-equipment", 1, 0),
+    piece("battery-equipment", 2, 0),
+  })
+  same(armor_sweep(grid, network), nil, "plan")
+  -- mk3 and mk2 at five qualities each, plus the four qualities above normal.
+  same(network.queries, 14, "network count queries")
+end)
+
+check("armor sweep plans the same with the cache", function()
+  local grid = grid_of(4, 4, {piece("battery-equipment", 0, 0), piece("battery-equipment", 1, 0)})
+  -- This path passes no reservation ledger, so both pieces plan the one mk2 in
+  -- stock, exactly as before the counts were cached.
+  local plan = armor_sweep(grid, network_of({["battery-mk2-equipment:normal"] = 1}))
+  same(#plan, 2, "plan size")
+  same(plan[1].new_name .. " " .. plan[1].new_quality, "battery-mk2-equipment normal", "first new")
+  same(plan[2].new_name .. " " .. plan[2].new_quality, "battery-mk2-equipment normal", "second new")
+end)
+
 print("equipment_logic_spec: " .. checks .. " checks passed")

@@ -275,7 +275,8 @@ function amu_process_player_equipment()
         if grid and grid.valid then
           local network = character.surface.find_logistic_network_by_position(character.position, character.force)
           if network then
-            local plan = amu_evaluate_equipment_grid(grid, network, nil)
+            -- Counts are cached for this evaluation only: applying the plan changes the network.
+            local plan = amu_evaluate_equipment_grid(grid, network, nil, {})
             if plan then
               local applied, details = amu_apply_equipment_plan(character, grid, plan, network)
               if applied > 0 then
