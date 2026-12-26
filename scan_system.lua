@@ -1270,6 +1270,10 @@ local function process_pending_replacement(index)
   local entities = surface.find_entities_filtered{area = area, name = task.entity_name}
   for _, e in ipairs(entities) do
     if e.valid and e.quality and e.quality.name == task.target_quality then
+      local same_position = math.abs(e.position.x - task.position.x) < 0.01
+        and math.abs(e.position.y - task.position.y) < 0.01
+      local same_force = not task.force_name or (e.force and e.force.name == task.force_name)
+      if not same_position or not same_force then goto skip_entity end
       -- Verify this is the new entity, not the original waiting for upgrade.
       if task.original_unit_number then
         local same_ok, same_entity = pcall(function() return e.unit_number == task.original_unit_number end)
